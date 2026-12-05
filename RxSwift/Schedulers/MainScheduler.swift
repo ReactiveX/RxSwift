@@ -12,7 +12,9 @@ import Foundation
 #endif
 
 /**
- Abstracts work that needs to be performed on `DispatchQueue.main`. In case `schedule` methods are called from `DispatchQueue.main`, it will perform action immediately without scheduling.
+ Abstracts work that needs to be performed on `DispatchQueue.main`. In case `schedule` methods are called from `DispatchQueue.main`, it will perform action immediately without scheduling when no work scheduled through this instance is pending or executing.
+
+ If a background thread enqueues work, later schedule calls from the main thread are dispatched asynchronously until the queue count returns to zero, preserving serial ordering. Because `instance` is shared, background scheduling through it can affect unrelated main-thread work.
 
  This scheduler is usually used to perform UI work.
 
