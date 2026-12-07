@@ -106,7 +106,11 @@ If some parent frame on the call stack is already running `CurrentThreadSchedule
 
 ### MainScheduler (Serial scheduler)
 
-Abstracts work that needs to be performed on `MainThread`. In case `schedule` methods are called from main thread, it will perform the action immediately without scheduling.
+Abstracts work that needs to be performed on `MainThread`. In case `schedule` methods are called from main thread, it will perform the action immediately without scheduling, but only if no other action scheduled on this instance is still pending or running.
+
+If an action was scheduled from a background thread and hasn't finished executing yet, all subsequent actions, including ones scheduled from the main thread, are enqueued behind it using `DispatchQueue.main.async`. This preserves the order of scheduled actions.
+
+Because `MainScheduler.instance` is a process-wide singleton, scheduling from a background thread in one part of an app can cause actions scheduled from the main thread in unrelated parts of the app to be executed asynchronously. If some code relies on actions being executed synchronously when scheduled from the main thread, consider using a dedicated instance created with `MainScheduler()`.
 
 This scheduler is usually used to perform UI work.
 

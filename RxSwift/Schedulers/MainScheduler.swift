@@ -12,7 +12,17 @@ import Foundation
 #endif
 
 /**
- Abstracts work that needs to be performed on `DispatchQueue.main`. In case `schedule` methods are called from `DispatchQueue.main`, it will perform action immediately without scheduling.
+ Abstracts work that needs to be performed on `DispatchQueue.main`. In case `schedule` methods are called from `DispatchQueue.main`, it will perform action immediately without scheduling,
+ but only if no other action scheduled on this instance is still pending or running.
+
+ If an action was scheduled from a background thread and hasn't finished executing yet, all subsequent actions,
+ including ones scheduled from `DispatchQueue.main`, are enqueued using `DispatchQueue.main.async` behind it.
+ This preserves the order of scheduled actions.
+
+ Because `MainScheduler.instance` is a process-wide singleton, scheduling from a background thread in one part of an app
+ can cause actions scheduled from the main thread in unrelated parts of the app to be executed asynchronously.
+ If some code relies on actions being executed synchronously when scheduled from the main thread,
+ consider using a dedicated instance created with `MainScheduler()`.
 
  This scheduler is usually used to perform UI work.
 
