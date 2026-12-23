@@ -130,7 +130,7 @@ private final class AmbSink<Observer: ObserverType>: Sink<Observer> {
             decide(o, e, .left, subscription2)
         }
 
-        let sink2 = AmbObserver(parent: self, cancel: subscription1) { o, e in
+        let sink2 = AmbObserver(parent: self, cancel: subscription2) { o, e in
             decide(o, e, .right, subscription1)
         }
 

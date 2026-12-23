@@ -265,6 +265,74 @@ extension ObservableAmbTest {
         ])
     }
 
+    func testAmb_LeftWinsSynchronouslyRightCompletesSynchronously() {
+        let left = BehaviorSubject(value: 1)
+        let right = Observable<Int>.empty()
+
+        var events = [Event<Int>]()
+        let subscription = left.amb(right).subscribe { event in
+            events.append(event)
+        }
+        defer { subscription.dispose() }
+
+        XCTAssertTrue(left.hasObservers)
+
+        left.onNext(2)
+        left.onCompleted()
+
+        XCTAssertFalse(left.hasObservers)
+        XCTAssertEqual(events, [
+            .next(1),
+            .next(2),
+            .completed
+        ])
+    }
+
+    func testAmb_LeftWinsSynchronouslyRightErrorsSynchronously() {
+        let left = BehaviorSubject(value: 1)
+        let right = Observable<Int>.error(testError)
+
+        var events = [Event<Int>]()
+        let subscription = left.amb(right).subscribe { event in
+            events.append(event)
+        }
+        defer { subscription.dispose() }
+
+        XCTAssertTrue(left.hasObservers)
+
+        left.onNext(2)
+        left.onCompleted()
+
+        XCTAssertFalse(left.hasObservers)
+        XCTAssertEqual(events, [
+            .next(1),
+            .next(2),
+            .completed
+        ])
+    }
+
+    func testAmb_CollectionLeftWinsSynchronouslyRightCompletesSynchronously() {
+        let left = BehaviorSubject(value: 1)
+
+        var events = [Event<Int>]()
+        let subscription = Observable.amb([left.asObservable(), Observable.empty()]).subscribe { event in
+            events.append(event)
+        }
+        defer { subscription.dispose() }
+
+        XCTAssertTrue(left.hasObservers)
+
+        left.onNext(2)
+        left.onCompleted()
+
+        XCTAssertFalse(left.hasObservers)
+        XCTAssertEqual(events, [
+            .next(1),
+            .next(2),
+            .completed
+        ])
+    }
+
     #if TRACE_RESOURCES
     func testAmb1ReleasesResourcesOnComplete() {
         let scheduler = TestScheduler(initialClock: 0)
