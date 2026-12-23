@@ -482,6 +482,9 @@ final class ObservableAmbTest_ : ObservableAmbTest, RxTestCase {
     ("testAmb_LoserThrows", ObservableAmbTest.testAmb_LoserThrows),
     ("testAmb_ThrowsBeforeElectionLeft", ObservableAmbTest.testAmb_ThrowsBeforeElectionLeft),
     ("testAmb_ThrowsBeforeElectionRight", ObservableAmbTest.testAmb_ThrowsBeforeElectionRight),
+    ("testAmb_LeftWinsSynchronouslyRightCompletesSynchronously", ObservableAmbTest.testAmb_LeftWinsSynchronouslyRightCompletesSynchronously),
+    ("testAmb_LeftWinsSynchronouslyRightErrorsSynchronously", ObservableAmbTest.testAmb_LeftWinsSynchronouslyRightErrorsSynchronously),
+    ("testAmb_CollectionLeftWinsSynchronouslyRightCompletesSynchronously", ObservableAmbTest.testAmb_CollectionLeftWinsSynchronouslyRightCompletesSynchronously),
     ] }
 }
 
