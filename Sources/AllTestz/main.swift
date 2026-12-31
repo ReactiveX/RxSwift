@@ -33,6 +33,10 @@ final class AnomaliesTest_ : AnomaliesTest, RxTestCase {
     ("test2698ConnectionDoesntDisposeItsSubscriptionUnderItsLock", AnomaliesTest.test2698ConnectionDoesntDisposeItsSubscriptionUnderItsLock),
     ("test2703ZipDoesntDisposeItsSourcesUnderItsLock", AnomaliesTest.test2703ZipDoesntDisposeItsSourcesUnderItsLock),
     ("test2711MergeDoesntDisposeInnerSourcesUnderItsLock", AnomaliesTest.test2711MergeDoesntDisposeInnerSourcesUnderItsLock),
+    ("test2717BehaviorSubjectDoesntEmitWhileHoldingItsLock", AnomaliesTest.test2717BehaviorSubjectDoesntEmitWhileHoldingItsLock),
+    ("test2717BehaviorSubjectPreservesEventOrderDuringConcurrentSubscribeAndOn", AnomaliesTest.test2717BehaviorSubjectPreservesEventOrderDuringConcurrentSubscribeAndOn),
+    ("test2717PublishSubjectDoesntEmitWhileHoldingItsLock", AnomaliesTest.test2717PublishSubjectDoesntEmitWhileHoldingItsLock),
+    ("test2717AsyncSubjectDoesntEmitWhileHoldingItsLock", AnomaliesTest.test2717AsyncSubjectDoesntEmitWhileHoldingItsLock),
     ] }
 }
 

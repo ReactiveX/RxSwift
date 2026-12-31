@@ -91,22 +91,26 @@ public final class PublishSubject<Element>:
      - returns: Disposable object that can be used to unsubscribe the observer from the subject.
      */
     override public func subscribe<Observer: ObserverType>(_ observer: Observer) -> Disposable where Observer.Element == Element {
-        lock.performLocked { self.synchronized_subscribe(observer) }
+        let subscription = lock.performLocked { self.synchronized_subscribe(observer) }
+
+        if let stoppedEvent = subscription.stoppedEvent {
+            observer.on(stoppedEvent)
+        }
+
+        return subscription.disposable
     }
 
-    func synchronized_subscribe<Observer: ObserverType>(_ observer: Observer) -> Disposable where Observer.Element == Element {
+    private func synchronized_subscribe<Observer: ObserverType>(_ observer: Observer) -> (stoppedEvent: Event<Element>?, disposable: Disposable) where Observer.Element == Element {
         if let stoppedEvent {
-            observer.on(stoppedEvent)
-            return Disposables.create()
+            return (stoppedEvent, Disposables.create())
         }
 
         if isDisposed {
-            observer.on(.error(RxError.disposed(object: self)))
-            return Disposables.create()
+            return (.error(RxError.disposed(object: self)), Disposables.create())
         }
 
         let key = observers.insert(observer.on)
-        return SubscriptionDisposable(owner: self, key: key)
+        return (nil, SubscriptionDisposable(owner: self, key: key))
     }
 
     func synchronizedUnsubscribe(_ disposeKey: DisposeKey) {

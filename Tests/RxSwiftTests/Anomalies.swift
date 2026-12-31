@@ -554,3 +554,290 @@ extension AnomaliesTest {
         }
     }
 }
+
+extension AnomaliesTest {
+    private func assertSubjectSubscribeDoesntHoldLock(
+        description: String,
+        subscribe: @escaping (@escaping () -> Void) -> Disposable,
+        accessSubjectUnderForeignLock: @escaping () -> Void
+    ) {
+        let foreignLock = NSRecursiveLock()
+        let foreignLockAcquired = DispatchSemaphore(value: 0)
+        let callbackStarted = DispatchSemaphore(value: 0)
+        let callbackAcquiredForeignLock = DispatchSemaphore(value: 0)
+        let finished = DispatchGroup()
+
+        // Holds the foreign lock, then reaches into the subject, which needs the subject's lock.
+        finished.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            foreignLock.lock()
+            foreignLockAcquired.signal()
+            XCTAssertEqual(callbackStarted.wait(timeout: .now() + 5), .success)
+            accessSubjectUnderForeignLock()
+            foreignLock.unlock()
+            finished.leave()
+        }
+
+        // Subscribes, so the subject delivers its synchronous event into an observer that needs the foreign lock.
+        finished.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            XCTAssertEqual(foreignLockAcquired.wait(timeout: .now() + 5), .success)
+
+            let subscription = subscribe {
+                callbackStarted.signal()
+
+                // Deadlocks here if the observer callback runs while the subject's lock is held:
+                // the foreign lock is owned by a thread already blocked on the subject's lock.
+                if foreignLock.lock(before: Date().addingTimeInterval(2)) {
+                    foreignLock.unlock()
+                    callbackAcquiredForeignLock.signal()
+                }
+            }
+
+            subscription.dispose()
+            finished.leave()
+        }
+
+        XCTAssertEqual(finished.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(
+            callbackAcquiredForeignLock.wait(timeout: .now() + 2),
+            .success,
+            description
+        )
+    }
+
+    func test2717BehaviorSubjectDoesntEmitWhileHoldingItsLock() {
+        for _ in 0 ..< 2 {
+            // Active subject: initial `.next` emission on subscribe.
+            do {
+                let subject = BehaviorSubject<Int>(value: 1)
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`BehaviorSubject` emitted initial `.next` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onNext: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        subject.onNext(2)
+                    }
+                )
+            }
+
+            // Completed subject: `.completed` emission on subscribe.
+            do {
+                let subject = BehaviorSubject<Int>(value: 1)
+                subject.onCompleted()
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`BehaviorSubject` emitted `.completed` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onCompleted: onCallback)
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+
+            // Errored subject: `.error` emission on subscribe.
+            do {
+                let subject = BehaviorSubject<Int>(value: 1)
+                subject.onError(testError)
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`BehaviorSubject` emitted `.error` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onError: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+
+            // Disposed subject: `.error(RxError.disposed)` emission on subscribe.
+            do {
+                let subject = BehaviorSubject<Int>(value: 1)
+                subject.dispose()
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`BehaviorSubject` emitted `.disposed` error while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onError: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+        }
+    }
+
+    func test2717BehaviorSubjectPreservesEventOrderDuringConcurrentSubscribeAndOn() {
+        for _ in 0 ..< 3 {
+            let subject = BehaviorSubject<Int>(value: 1)
+            let replayStarted = DispatchSemaphore(value: 0)
+            let concurrentEventsSent = DispatchSemaphore(value: 0)
+            let finished = DispatchGroup()
+
+            var receivedEvents = [Event<Int>]()
+            var activeObserverCalls = 0
+            var detectedConcurrentObserverCall = false
+            let observerStateLock = NSLock()
+
+            finished.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                XCTAssertEqual(replayStarted.wait(timeout: .now() + 5), .success)
+                subject.onNext(2)
+                subject.onNext(3)
+                subject.onCompleted()
+                concurrentEventsSent.signal()
+                finished.leave()
+            }
+
+            let subscription = subject.subscribe { event in
+                observerStateLock.lock()
+                activeObserverCalls += 1
+                if activeObserverCalls > 1 {
+                    detectedConcurrentObserverCall = true
+                }
+                receivedEvents.append(event)
+                observerStateLock.unlock()
+
+                if case .next(1) = event {
+                    replayStarted.signal()
+                    XCTAssertEqual(concurrentEventsSent.wait(timeout: .now() + 2), .success)
+                }
+
+                observerStateLock.lock()
+                activeObserverCalls -= 1
+                observerStateLock.unlock()
+            }
+
+            XCTAssertEqual(finished.wait(timeout: .now() + 10), .success)
+            subscription.dispose()
+
+            XCTAssertFalse(detectedConcurrentObserverCall)
+            XCTAssertEqual(receivedEvents, [.next(1), .next(2), .next(3), .completed])
+        }
+
+        // Also verify `take(1)` during initial emission delivers only the initial value without leaking.
+        do {
+            let subject = BehaviorSubject<Int>(value: 1)
+            var received = [Event<Int>]()
+            let subscription = subject.take(1).subscribe { event in
+                received.append(event)
+            }
+            subject.onNext(2)
+            subscription.dispose()
+            XCTAssertEqual(received, [.next(1), .completed])
+        }
+
+        // Verify optional `Element` (`nil` initial value) is delivered without double-optional ambiguity.
+        do {
+            let subject = BehaviorSubject<Int?>(value: nil)
+            var received = [Event<Int?>]()
+            let subscription = subject.subscribe { event in
+                received.append(event)
+            }
+            subject.onNext(1)
+            subscription.dispose()
+            XCTAssertEqual(received, [.next(nil), .next(1)])
+        }
+    }
+
+    func test2717PublishSubjectDoesntEmitWhileHoldingItsLock() {
+        for _ in 0 ..< 2 {
+            // Completed subject.
+            do {
+                let subject = PublishSubject<Int>()
+                subject.onCompleted()
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`PublishSubject` emitted `.completed` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onCompleted: onCallback)
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+
+            // Errored subject.
+            do {
+                let subject = PublishSubject<Int>()
+                subject.onError(testError)
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`PublishSubject` emitted `.error` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onError: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+
+            // Disposed subject.
+            do {
+                let subject = PublishSubject<Int>()
+                subject.dispose()
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`PublishSubject` emitted `.disposed` error while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onError: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+        }
+    }
+
+    func test2717AsyncSubjectDoesntEmitWhileHoldingItsLock() {
+        for _ in 0 ..< 2 {
+            // Stopped with value (emits `.next` then `.completed`).
+            do {
+                let subject = AsyncSubject<Int>()
+                subject.onNext(1)
+                subject.onCompleted()
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`AsyncSubject` emitted buffered `.next` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onNext: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+
+            // Stopped empty (emits `.completed`).
+            do {
+                let subject = AsyncSubject<Int>()
+                subject.onCompleted()
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`AsyncSubject` emitted `.completed` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onCompleted: onCallback)
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+
+            // Errored subject (emits `.error`).
+            do {
+                let subject = AsyncSubject<Int>()
+                subject.onError(testError)
+                assertSubjectSubscribeDoesntHoldLock(
+                    description: "`AsyncSubject` emitted `.error` while holding its own lock",
+                    subscribe: { onCallback in
+                        subject.subscribe(onError: { _ in onCallback() })
+                    },
+                    accessSubjectUnderForeignLock: {
+                        _ = subject.hasObservers
+                    }
+                )
+            }
+        }
+    }
+}

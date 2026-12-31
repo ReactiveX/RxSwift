@@ -109,11 +109,9 @@ public final class AsyncSubject<Element>:
     /// - parameter observer: Observer to subscribe to the subject.
     /// - returns: Disposable object that can be used to unsubscribe the observer from the subject.
     override public func subscribe<Observer: ObserverType>(_ observer: Observer) -> Disposable where Observer.Element == Element {
-        lock.performLocked { self.synchronized_subscribe(observer) }
-    }
+        let subscription = lock.performLocked { self.synchronized_subscribe(observer) }
 
-    func synchronized_subscribe<Observer: ObserverType>(_ observer: Observer) -> Disposable where Observer.Element == Element {
-        if let stoppedEvent {
+        if let stoppedEvent = subscription.stoppedEvent {
             switch stoppedEvent {
             case .next:
                 observer.on(stoppedEvent)
@@ -123,12 +121,19 @@ public final class AsyncSubject<Element>:
             case .error:
                 observer.on(stoppedEvent)
             }
-            return Disposables.create()
+        }
+
+        return subscription.disposable
+    }
+
+    private func synchronized_subscribe<Observer: ObserverType>(_ observer: Observer) -> (stoppedEvent: Event<Element>?, disposable: Disposable) where Observer.Element == Element {
+        if let stoppedEvent {
+            return (stoppedEvent, Disposables.create())
         }
 
         let key = observers.insert(observer.on)
 
-        return SubscriptionDisposable(owner: self, key: key)
+        return (nil, SubscriptionDisposable(owner: self, key: key))
     }
 
     func synchronizedUnsubscribe(_ disposeKey: DisposeKey) {

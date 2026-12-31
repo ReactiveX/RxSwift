@@ -103,24 +103,34 @@ public final class BehaviorSubject<Element>:
     /// - parameter observer: Observer to subscribe to the subject.
     /// - returns: Disposable object that can be used to unsubscribe the observer from the subject.
     override public func subscribe<Observer: ObserverType>(_ observer: Observer) -> Disposable where Observer.Element == Element {
-        lock.performLocked { self.synchronized_subscribe(observer) }
+        switch lock.performLocked({ self.synchronized_subscribe(observer) }) {
+        case let .stopped(event):
+            observer.on(event)
+            return Disposables.create()
+        case let .active(element, disposable, replayObserver):
+            replayObserver.replay(element)
+            return disposable
+        }
     }
 
-    func synchronized_subscribe<Observer: ObserverType>(_ observer: Observer) -> Disposable where Observer.Element == Element {
+    private enum SubscribeResult<Observer: ObserverType> {
+        case stopped(Event<Element>)
+        case active(element: Element, disposable: Disposable, replayObserver: BehaviorSubjectSubscriptionObserver<Observer>)
+    }
+
+    private func synchronized_subscribe<Observer: ObserverType>(_ observer: Observer) -> SubscribeResult<Observer> where Observer.Element == Element {
         if isDisposed {
-            observer.on(.error(RxError.disposed(object: self)))
-            return Disposables.create()
+            return .stopped(.error(RxError.disposed(object: self)))
         }
 
         if let stoppedEvent {
-            observer.on(stoppedEvent)
-            return Disposables.create()
+            return .stopped(stoppedEvent)
         }
 
-        let key = observers.insert(observer.on)
-        observer.on(.next(element))
+        let replayObserver = BehaviorSubjectSubscriptionObserver(observer: observer)
+        let key = observers.insert(replayObserver.on)
 
-        return SubscriptionDisposable(owner: self, key: key)
+        return .active(element: element, disposable: SubscriptionDisposable(owner: self, key: key), replayObserver: replayObserver)
     }
 
     func synchronizedUnsubscribe(_ disposeKey: DisposeKey) {
@@ -154,4 +164,55 @@ public final class BehaviorSubject<Element>:
         _ = Resources.decrementTotal()
     }
     #endif
+}
+
+private final class BehaviorSubjectSubscriptionObserver<Observer: ObserverType>: ObserverType {
+    typealias Element = Observer.Element
+
+    private let lock = RecursiveLock()
+    private let observer: Observer
+    private var replaying = true
+    private var pendingEvents = Queue<Event<Element>>(capacity: 1)
+
+    init(observer: Observer) {
+        self.observer = observer
+    }
+
+    func on(_ event: Event<Element>) {
+        let shouldForward = lock.performLocked { () -> Bool in
+            if replaying {
+                pendingEvents.enqueue(event)
+                return false
+            }
+
+            return true
+        }
+
+        if shouldForward {
+            observer.on(event)
+        }
+    }
+
+    func replay(_ element: Element) {
+        observer.on(.next(element))
+
+        while let event = lock.performLocked({ () -> Event<Element>? in
+            if let event = pendingEvents.dequeue() {
+                return event
+            }
+
+            replaying = false
+            return nil
+        }) {
+            observer.on(event)
+
+            if event.isStopEvent {
+                lock.performLocked {
+                    self.replaying = false
+                    self.pendingEvents = Queue(capacity: 0)
+                }
+                return
+            }
+        }
+    }
 }
